@@ -2,6 +2,7 @@
 #include "awdl_follow.h"
 #include "awdl_peer_table.h"
 #include "awdl_policy.h"
+#include "coex_plan.h"
 #include "mtk_caps.h"
 
 #include <array>
@@ -681,6 +682,51 @@ void test_frames_for_a_peer_elsewhere_wait_aside() {
   assert((q == std::deque<int>{2, 3, 4, 5}));
 }
 
+void test_router_keeps_two_entries() {
+  uint8_t away[16] = {};
+  awdl_follow::keep_two_router_entries(away);
+  for (uint8_t a : away) assert(!a); /* no router on another channel */
+  std::memcpy(away, awdl_plan::kDataInfraIdle, 16);
+  awdl_follow::keep_two_router_entries(away);
+  for (unsigned k = 0; k < 16; k++) assert(away[k] == (k == 7 || k == 15));
+  std::memcpy(away, awdl_plan::kDataInfraStream, 16);
+  awdl_follow::keep_two_router_entries(away);
+  assert(std::memcmp(away, awdl_plan::kDataInfraStream, 16) == 0);
+}
+
+void test_router_visit_ends_with_the_sleep_frame() {
+  awdl_follow::RouterStay stay;
+  /* The entry ends at 1 ms with a frame out until 4 ms. Frames take 2 ms to be reported, the
+   * sleep frame too, and the loop comes round every 0.5 ms. */
+  bool here = true, left = false;
+  uint64_t pending_until = 4000, left_us = 0;
+  unsigned sleeps = 0, wakes = 0;
+  for (uint64_t t = 500; t < 60000 && !left; t += 500) {
+    const bool planned = t < 1000, pending = t < pending_until;
+    if (planned || stay.longer(planned, true, here, pending, t)) {
+      if (!here) wakes++;
+      here = true;
+    } else if (here) {
+      here = false;
+      sleeps++;
+      pending_until = t + 2000;
+    } else if (!pending) {
+      left = true;
+      left_us = t;
+    }
+  }
+  assert(left && left_us == 6000 && sleeps == 1 && wakes == 0);
+
+  /* Frames that keep coming hold the card for 15 ms, not longer, however they are spaced. */
+  assert(!stay.longer(false, false, false, false, 10000)); /* left */
+  assert(stay.longer(false, true, true, true, 20000));
+  assert(!stay.longer(false, true, true, false, 25000));
+  assert(stay.longer(false, true, true, true, 34000));
+  assert(!stay.longer(false, true, true, true, 35000));
+  assert(!stay.longer(true, true, true, true, 40000)); /* the next entry starts over */
+  assert(stay.longer(false, true, true, true, 50000));
+}
+
 } // namespace
 
 int main() {
@@ -701,6 +747,8 @@ int main() {
   test_transfer_detector();
   test_second_channel_in_a_transfer();
   test_frames_for_a_peer_elsewhere_wait_aside();
+  test_router_keeps_two_entries();
+  test_router_visit_ends_with_the_sleep_frame();
   std::puts("mtk_awdl_test: all tests passed");
   return 0;
 }

@@ -259,4 +259,36 @@ inline uint8_t second_channel(const Phone &p, uint8_t awdl_ch, uint8_t current,
   return current && usable(current) ? current : uint8_t{0};
 }
 
+/* A plan with one router entry gets a second one half a sequence away. */
+inline void keep_two_router_entries(uint8_t away[16]) {
+  unsigned n = 0, last = 0;
+  for (unsigned k = 0; k < 16; k++) {
+    if (!away[k]) continue;
+    n++;
+    last = k;
+  }
+  if (n == 1) away[(last + 8) % 16] = 1;
+}
+
+/* A visit to the router outlasts its entry until the frames for the AP are out. */
+class RouterStay {
+public:
+  static constexpr uint64_t kMaxUs = 15000;
+
+  /* `planned`: an entry of the router's. `here`: the station may send, so the sleep frame has
+   * not gone out. That frame is pending too: staying for it would wake the AP and start over. */
+  bool longer(bool planned, bool on_channel, bool here, bool pending, uint64_t now_us) {
+    if (planned || !on_channel) {
+      _since_us = 0;
+      return false;
+    }
+    if (!here || !pending) return false;
+    if (!_since_us) _since_us = now_us;
+    return now_us - _since_us < kMaxUs;
+  }
+
+private:
+  uint64_t _since_us = 0;
+};
+
 } // namespace awdl_follow
