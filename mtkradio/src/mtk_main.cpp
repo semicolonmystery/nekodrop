@@ -65,6 +65,7 @@ using Clock = std::chrono::steady_clock;
 
 std::atomic<bool> g_stop{false};
 std::atomic<bool> g_quit_requested{false};
+std::atomic<bool> g_quit_now{false}; /* Windows shuts down or sleeps: reset the card at once */
 bool stopping() { return g_stop.load(); }
 
 BOOL WINAPI on_console(DWORD) {
@@ -526,11 +527,12 @@ int main(int argc, char **argv) {
     }
   }
 
-  /* Service commands on stdin: "scan[-bg] [SSID hex]", "rejoin", and "quit". */
+  /* Service commands on stdin: "scan[-bg] [SSID hex]", "rejoin", "quit" and "quit-now". */
   std::thread([&push_cmd] {
     char line[128];
     while (!stopping() && std::fgets(line, sizeof(line), stdin)) {
       if (std::strncmp(line, "quit", 4) == 0) {
+        g_quit_now = std::strncmp(line, "quit-now", 8) == 0;
         g_quit_requested = true;
         break;
       }
@@ -1795,8 +1797,11 @@ int main(int argc, char **argv) {
   }
 
   // Finish a scan or an unsuccessful channel move at a command boundary.
-  // MCU waits still run here, even though the service has sent quit.
-  const bool channel_restored = scan.active ? finish_scan() : !move_failed || restore_awdl_channel();
+  // MCU waits still run here, even though the service has sent quit. After quit-now
+  // the WFSYS reset below ends either.
+  const bool channel_restored = g_quit_now    ? true
+                                : scan.active ? finish_scan()
+                                              : !move_failed || restore_awdl_channel();
   g_stop = true;
   /* Halt WFDMA and reset WFSYS immediately on shutdown (before joining worker
    * threads) so DMA is guaranteed idle well before process exit frees AWE pages (#72). */
