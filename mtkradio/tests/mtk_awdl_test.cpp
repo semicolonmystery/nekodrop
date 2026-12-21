@@ -517,7 +517,8 @@ void test_follow_phone_on_our_clock() {
   phones.note_action(mac, f.data(), f.size(), t0, 1);
   phones.tick(t0, 1);
   const awdl_follow::Phone *p = phones.followed(t0);
-  assert(p);
+  assert(p && p->channel(t0) == 149);
+  assert(p->channel(t0 + kEntry * 8) == 44);
 
   /* Our clock runs three entries ahead of the phone's and up to a third of an entry off. */
   for (const auto off : {-20ms, 0ms, 20ms}) {
@@ -727,6 +728,56 @@ void test_router_visit_ends_with_the_sleep_frame() {
   assert(stay.longer(false, true, true, true, 50000));
 }
 
+void test_dwell_on_awdl_channel_less_often() {
+  using awdl_follow::dwell_every_us;
+  assert(dwell_every_us(false, 0) == 5000000 && dwell_every_us(false, 29000000) == 5000000);
+  assert(dwell_every_us(false, 30000000) == 15000000);
+  assert(dwell_every_us(true, 0) == 30000000);
+  /* Wi-Fi keeps at least 90 % of its time once no iPhone was heard for 30 s. */
+  assert(awdl_follow::kDwellUs * 10 <= dwell_every_us(false, 60000000));
+}
+
+void test_station_plan() {
+  const uint8_t base[16] = {0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+  const auto keeps = [&base](const awdl_follow::StationPlan &p) {
+    return !p.following && !p.data_there && std::memcmp(p.away.data(), base, 16) == 0;
+  };
+  std::array<uint8_t, 16> phone{};
+  std::memcpy(phone.data(), kIdlePhone, 16);
+  using awdl_follow::station_plan;
+
+  /* Idle: with the phone on AWDL's channel, on the router's otherwise. */
+  auto p = station_plan(base, &phone, 44, 40, false, false, false);
+  assert(p.following && !p.data_there);
+  for (unsigned k = 0; k < 16; k++) assert(p.away[k] == (k != 10));
+  assert(keeps(station_plan(base, nullptr, 44, 40, false, false, false)));
+  assert(keeps(station_plan(base, &phone, 6, 40, false, false, false)));
+  /* Never on AWDL's channel, or hardly ever on another. */
+  phone[10] = 40;
+  assert(keeps(station_plan(base, &phone, 44, 40, false, false, false)));
+  phone.fill(44);
+  assert(keeps(station_plan(base, &phone, 44, 40, false, false, false)));
+
+  /* A transfer: data on both channels, at least two entries for the router. */
+  phone = {44, 44, 149, 44, 40, 40, 40, 40, 6, 149, 44, 149, 40, 40, 40, 40};
+  assert(keeps(station_plan(base, &phone, 44, 40, true, false, false)));
+  p = station_plan(base, &phone, 44, 40, true, true, false);
+  assert(p.following && p.data_there);
+  for (unsigned k = 0; k < 16; k++)
+    assert(p.away[k] == (phone[k] != 44) && p.data[k] == (phone[k] == 40));
+  phone.fill(44);
+  phone[3] = 40;
+  assert(keeps(station_plan(base, &phone, 44, 40, true, true, true)));
+  phone[4] = 149;
+  assert(keeps(station_plan(base, &phone, 44, 40, true, true, false)));
+  assert(station_plan(base, &phone, 44, 40, true, true, true).data_there); /* in use: kept */
+  phone.fill(40);
+  assert(keeps(station_plan(base, &phone, 44, 40, true, true, true)));
+  phone.fill(100); /* radar */
+  phone[0] = phone[1] = 44;
+  assert(keeps(station_plan(base, &phone, 44, 100, true, true, false)));
+}
+
 } // namespace
 
 int main() {
@@ -749,6 +800,8 @@ int main() {
   test_frames_for_a_peer_elsewhere_wait_aside();
   test_router_keeps_two_entries();
   test_router_visit_ends_with_the_sleep_frame();
+  test_dwell_on_awdl_channel_less_often();
+  test_station_plan();
   std::puts("mtk_awdl_test: all tests passed");
   return 0;
 }
