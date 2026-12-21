@@ -209,13 +209,14 @@ impl AdapterCapabilities {
         station_on_24ghz: false,
         safe_hand_back: false,
     };
-    pub const MTK_ONDEMAND: Self = Self {
-        supports_concurrent_wifi: false,
+    /// MT7921 / RZ608: its DMA can outlive a warm restart (#72).
+    pub const MT7921: Self = Self {
+        supports_concurrent_wifi: true,
         supports_fast_send: false,
         supports_aggregate: false,
         min_bar_bytes: 0x100000,
         station_on_24ghz: false,
-        safe_hand_back: false,
+        safe_hand_back: true,
     };
 }
 
@@ -730,7 +731,7 @@ pub fn builtin_profiles() -> Vec<AdapterProfile> {
             "MediaTek",
             "MT7921",
             ChipKind::Mt792x,
-            AdapterCapabilities::MTK_ONDEMAND,
+            AdapterCapabilities::MT7921,
             MTK_RADIO_PROVIDERS,
             None,
         ),
@@ -740,7 +741,7 @@ pub fn builtin_profiles() -> Vec<AdapterProfile> {
             "MediaTek",
             "MT7921 (RZ608)",
             ChipKind::Mt792x,
-            AdapterCapabilities::MTK_ONDEMAND,
+            AdapterCapabilities::MT7921,
             MTK_RADIO_PROVIDERS,
             None,
         ),
@@ -1140,7 +1141,7 @@ pub fn manual_profile(instance_or_hw_id: &str, model_key: &str) -> Option<Adapte
     let caps = if chip == ChipKind::Mt7927 {
         AdapterCapabilities::MT7927
     } else if chip == ChipKind::Mt792x && matches!(d.as_str(), "7961" | "0608") {
-        AdapterCapabilities::MTK_ONDEMAND
+        AdapterCapabilities::MT7921
     } else {
         m.capabilities
     };
@@ -1535,10 +1536,10 @@ mod tests {
         let m7920 = manual_profile(r"PCI\VEN_14C3&DEV_7920", "mt7922").unwrap();
         assert_eq!(m7920.capabilities, AdapterCapabilities::MTK_CONCURRENT);
 
-        // MT7921 on-demand downgrade when chosen via mt7922 model
+        // MT7921 keeps its hand-back when chosen via mt7922 model
         let m7961 = manual_profile(r"PCI\VEN_14C3&DEV_7961", "mt7922").unwrap();
         assert_eq!(m7961.chip, ChipKind::Mt792x);
-        assert_eq!(m7961.capabilities, AdapterCapabilities::MTK_ONDEMAND);
+        assert_eq!(m7961.capabilities, AdapterCapabilities::MT7921);
         let m7922 = manual_profile(r"PCI\VEN_14C3&DEV_7922", "mt7922").unwrap();
         assert_eq!(m7922.capabilities, AdapterCapabilities::MTK_CONCURRENT);
 
